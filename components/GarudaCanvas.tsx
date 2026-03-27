@@ -2,37 +2,13 @@
 
 import { useEffect, useRef } from "react";
 
-// --- Types ---
 interface GarudaNode {
-  relX: number;
-  relY: number;
-  type: "spine" | "spike" | "skull" | "eye" | "beak";
-  size: number;
-  t: number;   
-  nx: number;  
-  ny: number;  
-}
-
-function getCatmullRomPoint(t: number, p0: any, p1: any, p2: any, p3: any) {
-  const v0x = (p2.x - p0.x) * 0.5;
-  const v1x = (p3.x - p1.x) * 0.5;
-  const t2 = t * t;
-  const t3 = t * t2;
-  const x = (2 * p1.x - 2 * p2.x + v0x + v1x) * t3 + (-3 * p1.x + 3 * p2.x - 2 * v0x - v1x) * t2 + v0x * t + p1.x;
-  
-  const v0y = (p2.y - p0.y) * 0.5;
-  const v1y = (p3.y - p1.y) * 0.5;
-  const y = (2 * p1.y - 2 * p2.y + v0y + v1y) * t3 + (-3 * p1.y + 3 * p2.y - 2 * v0y - v1y) * t2 + v0y * t + p1.y;
-  
-  const dx = 3*(2 * p1.x - 2 * p2.x + v0x + v1x)*t2 + 2*(-3 * p1.x + 3 * p2.x - 2 * v0x - v1x)*t + v0x;
-  const dy = 3*(2 * p1.y - 2 * p2.y + v0y + v1y)*t2 + 2*(-3 * p1.y + 3 * p2.y - 2 * v0y - v1y)*t + v0y;
-  const len = Math.sqrt(dx*dx + dy*dy);
-  
-  return { 
-    x, y, 
-    dirX: dx/len, dirY: dy/len, 
-    normalX: -dy/len, normalY: dx/len 
-  };
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  nx: number;
+  ny: number;
 }
 
 export default function GarudaCanvas() {
@@ -45,193 +21,296 @@ export default function GarudaCanvas() {
     if (!ctx) return;
 
     let animationId: number;
-    let gNodes: GarudaNode[] = [];
-    let gLinks: [number, number][] = [];
-    let CX = 0;
-    let CY = 0;
+    let width = 0;
+    let height = 0;
+
+    // Setup Segment Nodes
+    const SEGMENTS = 28; // Decreased length by 30%
+    const SEGMENT_LENGTH = 12; // Standard joint distance
+    const nodes: GarudaNode[] = [];
 
     const resize = () => {
       const parent = canvas.parentElement;
       if (parent) {
-        canvas.width = parent.offsetWidth;
-        canvas.height = parent.offsetHeight;
+        width = parent.offsetWidth;
+        height = parent.offsetHeight;
+        canvas.width = width;
+        canvas.height = height;
       }
-      CX = canvas.width / 2;
-      CY = canvas.height / 2;
     };
 
-    const buildGaruda = () => {
-      gNodes = [];
-      gLinks = [];
-      
-      const scale = 0.85; 
-      
-      // Waypoints looping beautifully behind the UI card dimensions
-      const waypoints = [
-        {x: -160 * scale, y: -230 * scale}, // Head resting top-left
-        {x:   80 * scale, y: -250 * scale}, // Arching over the top edge
-        {x:  230 * scale, y: -100 * scale}, // Wrapping down the right side
-        {x:  220 * scale, y:  140 * scale}, // Bottom right sweep
-        {x:   60 * scale, y:  260 * scale}, // Under the bottom edge
-        {x: -200 * scale, y:  180 * scale}, // Up the left side
-        {x: -280 * scale, y:   50 * scale}, // Poking out mid-left
-        {x: -400 * scale, y:  150 * scale}, // Tail sweeping away
-        {x: -550 * scale, y:  250 * scale}, // Escaping bounds
-      ];
-      const pts = [waypoints[0], ...waypoints, waypoints[waypoints.length-1]];
-      
-      const getPt = (t: number) => {
-        const numSections = waypoints.length - 1;
-        let p = t * numSections;
-        let index = Math.floor(p);
-        let weight = p - index;
-        if (index >= numSections) { index = numSections - 1; weight = 1; }
-        return getCatmullRomPoint(weight, pts[index], pts[index+1], pts[index+2], pts[index+3]);
-      };
-
-      const addNode = (rx: number, ry: number, type: GarudaNode["type"], size: number, t: number, nx: number, ny: number) => {
-        gNodes.push({ relX: rx, relY: ry, type, size, t, nx, ny });
-        return gNodes.length - 1;
-      };
-
-      const SEGMENTS = 50;
+    const initNodes = () => {
+      // Start deep off-screen so the dragon slithers into view
+      const startX = -300;
+      const startY = height * 0.3 + Math.random() * (height * 0.4);
       for (let i = 0; i < SEGMENTS; i++) {
-        const t = i / (SEGMENTS - 1);
-        const pt = getPt(t);
-        const size = Math.max(1, 4 - t * 3) * scale;
-        const nIdx = addNode(pt.x, pt.y, "spine", size, t, pt.normalX, pt.normalY);
-        if (i > 0) gLinks.push([nIdx - 1, nIdx]);
-
-        // Spikes/Fins (shortened for cleanly framing the UI without chaos)
-        if (i >= 2 && i < SEGMENTS - 3 && i % 4 === 0) {
-          const finLength = ((1 - t) * 30 + 10) * scale; // shorter spikes
-          const backX = pt.dirX * 0.5;
-          const backY = pt.dirY * 0.5;
-          const vxL = pt.normalX + backX;
-          const vyL = pt.normalY + backY;
-          const vxR = -pt.normalX + backX;
-          const vyR = -pt.normalY + backY;
-
-          const lIdx = addNode(pt.x + vxL * finLength, pt.y + vyL * finLength, "spike", 1 * scale, t, vxL, vyL);
-          gLinks.push([nIdx, lIdx]);
-          
-          const rIdx = addNode(pt.x + vxR * finLength, pt.y + vyR * finLength, "spike", 1 * scale, t, vxR, vyR);
-          gLinks.push([nIdx, rIdx]);
-        }
+        nodes[i] = {
+          x: startX - i * SEGMENT_LENGTH,
+          y: startY,
+          nx: 0,
+          ny: 1,
+          dx: 1,
+          dy: 0,
+        };
       }
-
-      // --- Head (Garuda Skull) ---
-      const headPt = getPt(0);
-      const fX = -headPt.dirX;
-      const fY = -headPt.dirY;
-      const uX = -headPt.normalX;
-      const uY = -headPt.normalY;
-
-      const hBase = 0; // Skull root
-      
-      const addHNode = (ox: number, oy: number, type: GarudaNode["type"], size: number) => {
-        return addNode(headPt.x + ox, headPt.y + oy, type, size * scale, 0, headPt.normalX, headPt.normalY);
-      };
-
-      const sTop = addHNode(-fX*5 + uX*25 * scale, -fY*5 + uY*25 * scale, "skull", 2);
-      const sBot = addHNode(-fX*5 - uX*20 * scale, -fY*5 - uY*20 * scale, "skull", 2);
-      const sBack = addHNode(-fX*25 * scale, -fY*25 * scale, "skull", 2);
-
-      gLinks.push([hBase, sTop]);
-      gLinks.push([hBase, sBot]);
-      gLinks.push([sTop, sBack]);
-      gLinks.push([sBot, sBack]);
-      gLinks.push([hBase, sBack]);
-
-      const eyeNode = addHNode(fX*8 * scale + uX*12 * scale, fY*8 * scale + uY*12 * scale, "eye", 4);
-      gLinks.push([hBase, eyeNode]);
-      gLinks.push([sTop, eyeNode]);
-
-      const beakT1 = addHNode(fX*40 * scale + uX*10 * scale, fY*40 * scale + uY*10 * scale, "beak", 1.5);
-      const beakT2 = addHNode(fX*90 * scale + uX*5 * scale,  fY*90 * scale + uY*5 * scale, "beak", 1.0);
-      gLinks.push([sTop, beakT1]);
-      gLinks.push([beakT1, beakT2]);
-      gLinks.push([eyeNode, beakT1]);
-
-      const beakB1 = addHNode(fX*35 * scale - uX*10 * scale, fY*35 * scale - uY*10 * scale, "beak", 1.5);
-      const beakB2 = addHNode(fX*85 * scale - uX*5 * scale,  fY*85 * scale - uY*5 * scale, "beak", 1.0);
-      gLinks.push([sBot, beakB1]);
-      gLinks.push([beakB1, beakB2]);
-      gLinks.push([hBase, beakB1]);
     };
 
     const draw = (time: number) => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.clearRect(0, 0, width, height);
 
-      const gComputed = gNodes.map((n) => {
-        const dampen = Math.min(1, n.t * 5); 
-        const wave = Math.sin(time * 0.003 - n.t * 15) * 12 * dampen; 
+      // 1. Move Target (Wandering Lissajous Curve to simulate hunting/swimming)
+      const timeSec = time * 0.0005;
+      // Beautiful complex wandering path extending far off-screen
+      const targetX =
+        width / 2 +
+        Math.sin(timeSec * 0.5) * (width * 0.75) +
+        Math.cos(timeSec * 0.9) * (width * 0.35);
+      const targetY =
+        height / 2 +
+        Math.cos(timeSec * 0.6) * (height * 0.65) +
+        Math.sin(timeSec * 1.1) * (height * 0.25);
+
+      // 2. Head chases Target smoothly
+      const head = nodes[0];
+      const hdx = targetX - head.x;
+      const hdy = targetY - head.y;
+
+      // Limit speed so it slithers elegantly
+      const distToTarget = Math.sqrt(hdx * hdx + hdy * hdy);
+      const speed = Math.min(distToTarget * 0.05, 3.0); // max speed 3s
+
+      if (distToTarget > 0) {
+        head.x += (hdx / distToTarget) * speed;
+        head.y += (hdy / distToTarget) * speed;
+      }
+
+      // 3. Update all nodes using Forward Kinematics (Follow The Leader)
+      for (let i = 1; i < SEGMENTS; i++) {
+        const prev = nodes[i - 1];
+        const curr = nodes[i];
+
+        const dx = prev.x - curr.x;
+        const dy = prev.y - curr.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist > 0) {
+          const diff = dist - SEGMENT_LENGTH;
+          // Pull node towards the previous one
+          curr.x += (dx / dist) * diff * 0.7; // spring tension
+          curr.y += (dy / dist) * diff * 0.7;
+        }
+
+        // Calculate Forward / Normal for rendering
+        const ndx = prev.x - curr.x;
+        const ndy = prev.y - curr.y;
+        const nlen = Math.sqrt(ndx * ndx + ndy * ndy);
+
+        if (nlen > 0.01) {
+          curr.dx = ndx / nlen;
+          curr.dy = ndy / nlen;
+          curr.nx = -curr.dy;
+          curr.ny = curr.dx;
+        }
+      }
+
+      // Also update Head's direction manually since it doesn't have a 'curr'
+      const hdirX = nodes[0].x - nodes[1].x;
+      const hdirY = nodes[0].y - nodes[1].y;
+      const hl = Math.sqrt(hdirX * hdirX + hdirY * hdirY);
+      if (hl > 0.01) {
+        head.dx = hdirX / hl;
+        head.dy = hdirY / hl;
+        head.nx = -head.dy;
+        head.ny = head.dx;
+      }
+
+      // 4. Extract rendering points with an overlaid sine wave for undulation
+      const R = nodes.map((n, i) => {
+        const t = i / (SEGMENTS - 1);
+        const dampen = Math.min(1, t * 5); // head is stable, body wiggles
+        const wave = Math.sin(timeSec * 8 - t * 20) * 12 * dampen;
         return {
-          x: CX + n.relX + n.nx * wave,
-          y: CY + n.relY + n.ny * wave,
-          node: n
+          x: n.x + n.nx * wave,
+          y: n.y + n.ny * wave,
+          dx: n.dx,
+          dy: n.dy,
+          nx: n.nx,
+          ny: n.ny,
         };
       });
 
-      const baseOpacity = 0.6 + Math.sin(time * 0.001) * 0.1;
-      
-      for (let i = 0; i < gLinks.length; i++) {
-        const [a, b] = gLinks[i];
-        const p1 = gComputed[a];
-        const p2 = gComputed[b];
-        
-        ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y);
-        ctx.lineTo(p2.x, p2.y);
-        
-        const isSpine = p1.node.type === "spine" && p2.node.type === "spine";
-        ctx.lineWidth = isSpine ? 1.5 : 1.0;
-        
-        const alpha = isSpine ? baseOpacity + 0.2 : baseOpacity - 0.2;
-        ctx.strokeStyle = `rgba(255, 107, 107, ${alpha})`;
-        ctx.stroke();
-      }
+      // 5. Draw Garuda
+      const baseOpacity = 0.5 + Math.sin(time * 0.002) * 0.2;
+      const spikeColor = `rgba(255, 107, 107, ${baseOpacity})`;
+      const spineColor = `rgba(255, 107, 107, ${baseOpacity + 0.3})`;
+      const glowColor = `rgba(255, 107, 107, 0.15)`;
 
-      for (let i = 0; i < gComputed.length; i++) {
-        const { x, y, node } = gComputed[i];
-        ctx.beginPath();
-        ctx.arc(x, y, node.size + 0.5, 0, Math.PI * 2);
-        
-        if (node.type === "eye") {
-          ctx.fillStyle = "rgba(255, 30, 30, 1)";
+      // Draw Spine Links
+      ctx.beginPath();
+      ctx.moveTo(R[0].x, R[0].y);
+      for (let i = 1; i < SEGMENTS; i++) {
+        ctx.lineTo(R[i].x, R[i].y);
+      }
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = spineColor;
+      ctx.stroke();
+
+      const scale = 0.85;
+
+      for (let i = 0; i < SEGMENTS; i++) {
+        const n = R[i];
+        const t = i / (SEGMENTS - 1);
+        const size = Math.max(1, 4 - t * 3) * scale;
+
+        // Draw Spikes
+        if (i > 3 && i < SEGMENTS - 5 && i % 3 === 0) {
+          const finLength = ((1 - t) * 45 + 15) * scale;
+          const vxL = n.nx - n.dx * 0.5;
+          const vyL = n.ny - n.dy * 0.5;
+          const vxR = -n.nx - n.dx * 0.5;
+          const vyR = -n.ny - n.dy * 0.5;
+
+          const magL = Math.sqrt(vxL * vxL + vyL * vyL);
+          const magR = Math.sqrt(vxR * vxR + vyR * vyR);
+
+          const pLX = n.x + (vxL / magL) * finLength;
+          const pLY = n.y + (vyL / magL) * finLength;
+          const pRX = n.x + (vxR / magR) * finLength;
+          const pRY = n.y + (vyR / magR) * finLength;
+
+          ctx.beginPath();
+          ctx.moveTo(n.x, n.y);
+          ctx.lineTo(pLX, pLY);
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = spikeColor;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(n.x, n.y);
+          ctx.lineTo(pRX, pRY);
+          ctx.stroke();
+
+          ctx.fillStyle = spikeColor;
+          ctx.beginPath();
+          ctx.arc(pLX, pLY, 1.5, 0, Math.PI * 2);
           ctx.fill();
           ctx.beginPath();
-          ctx.arc(x, y, 10, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(255, 50, 50, 0.4)";
+          ctx.arc(pRX, pRY, 1.5, 0, Math.PI * 2);
           ctx.fill();
-        } else {
-          ctx.fillStyle = `rgba(255, 107, 107, ${baseOpacity + 0.2})`;
-          ctx.fill();
-          if (node.type === "spine" || node.type === "skull") {
-            ctx.beginPath();
-            ctx.arc(x, y, node.size * 2 + 2, 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(255, 107, 107, 0.2)`;
-            ctx.fill();
-          }
         }
+
+        // Spine dot
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, size + 0.5, 0, Math.PI * 2);
+        ctx.fillStyle = spineColor;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, size * 2 + 2, 0, Math.PI * 2);
+        ctx.fillStyle = glowColor;
+        ctx.fill();
       }
+
+      // --- Head ---
+      const h = R[0];
+      const fX = h.dx;
+      const fY = h.dy;
+      const uX = h.nx;
+      const uY = h.ny;
+
+      const drawHLink = (x1: number, y1: number, x2: number, y2: number) => {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.lineWidth = 1.0;
+        ctx.strokeStyle = spikeColor;
+        ctx.stroke();
+      };
+
+      const drawHDot = (ox: number, oy: number, sz: number) => {
+        const x = h.x + ox;
+        const y = h.y + oy;
+        ctx.beginPath();
+        ctx.arc(x, y, sz * scale, 0, Math.PI * 2);
+        ctx.fillStyle = spineColor;
+        ctx.fill();
+        return { x, y };
+      };
+
+      const sTop = drawHDot(
+        -fX * 5 - uX * 25 * scale,
+        -fY * 5 - uY * 25 * scale,
+        2,
+      );
+      const sBot = drawHDot(
+        -fX * 5 + uX * 20 * scale,
+        -fY * 5 + uY * 20 * scale,
+        2,
+      );
+      const sBack = drawHDot(-fX * 25 * scale, -fY * 25 * scale, 2);
+
+      drawHLink(h.x, h.y, sTop.x, sTop.y);
+      drawHLink(h.x, h.y, sBot.x, sBot.y);
+      drawHLink(sTop.x, sTop.y, sBack.x, sBack.y);
+      drawHLink(sBot.x, sBot.y, sBack.x, sBack.y);
+      drawHLink(h.x, h.y, sBack.x, sBack.y);
+
+      const eye = drawHDot(
+        fX * 8 * scale - uX * 12 * scale,
+        fY * 8 * scale - uY * 12 * scale,
+        4,
+      );
+      drawHLink(h.x, h.y, eye.x, eye.y);
+      drawHLink(sTop.x, sTop.y, eye.x, eye.y);
+
+      const bT1 = drawHDot(
+        fX * 40 * scale - uX * 10 * scale,
+        fY * 40 * scale - uY * 10 * scale,
+        1.5,
+      );
+      const bT2 = drawHDot(
+        fX * 90 * scale - uX * 5 * scale,
+        fY * 90 * scale - uY * 5 * scale,
+        1.0,
+      );
+      drawHLink(sTop.x, sTop.y, bT1.x, bT1.y);
+      drawHLink(bT1.x, bT1.y, bT2.x, bT2.y);
+      drawHLink(eye.x, eye.y, bT1.x, bT1.y);
+
+      const bB1 = drawHDot(
+        fX * 35 * scale + uX * 10 * scale,
+        fY * 35 * scale + uY * 10 * scale,
+        1.5,
+      );
+      const bB2 = drawHDot(
+        fX * 85 * scale + uX * 5 * scale,
+        fY * 85 * scale + uY * 5 * scale,
+        1.0,
+      );
+      drawHLink(sBot.x, sBot.y, bB1.x, bB1.y);
+      drawHLink(bB1.x, bB1.y, bB2.x, bB2.y);
+      drawHLink(h.x, h.y, bB1.x, bB1.y);
+
+      // Eye Glow
+      ctx.beginPath();
+      ctx.arc(eye.x, eye.y, 4 * scale, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255, 30, 30, 1)";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(eye.x, eye.y, 12, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255, 50, 50, 0.4)";
+      ctx.fill();
 
       animationId = requestAnimationFrame(draw);
     };
 
     let startTimeout = setTimeout(() => {
       resize();
-      buildGaruda();
+      initNodes();
       animationId = requestAnimationFrame(draw);
     }, 100);
 
-    const observer = new ResizeObserver(() => {
-      resize();
-      buildGaruda(); 
-    });
-    
+    const observer = new ResizeObserver(() => resize());
     if (canvas.parentElement) {
-       observer.observe(canvas.parentElement);
+      observer.observe(canvas.parentElement);
     }
 
     return () => {

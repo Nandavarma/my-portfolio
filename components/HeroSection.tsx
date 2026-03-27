@@ -109,9 +109,17 @@ export default function HeroSection({
         {/* Flowing constellation particles — desktop only */}
         <div
           className="hidden lg:block absolute inset-0 overflow-hidden"
-          style={{ pointerEvents: "none" }}
+          style={{ pointerEvents: "none", zIndex: 0 }}
         >
           <HeroFlowCanvas />
+        </div>
+        
+        {/* Dynamic Roaming Garuda Serpent — desktop only */}
+        <div
+          className="hidden lg:block absolute inset-0 overflow-hidden"
+          style={{ pointerEvents: "none", zIndex: 5 }}
+        >
+          <GarudaCanvas />
         </div>
 
         <div className="relative grid w-full grid-cols-1 items-center gap-8 lg:grid-cols-[1fr_auto] lg:gap-16">
@@ -242,9 +250,6 @@ export default function HeroSection({
 
           {/* Right Column — Chat Card (desktop only) */}
           <div className="hidden lg:block w-[380px] relative">
-            <div className="absolute -inset-x-[150px] -inset-y-[150px] pointer-events-none z-0">
-              <GarudaCanvas />
-            </div>
             <div className="relative z-10 drop-shadow-[0_0_30px_rgba(255,107,107,0.1)]">
               {chatCard}
             </div>
